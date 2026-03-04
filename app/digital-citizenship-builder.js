@@ -576,18 +576,9 @@ export default function DigitalCitizenshipBuilder() {
     link.click();
   };
   // ── Export: PDF (jsPDF) ──
-  async function loadJsPDF() {
-    if (window.jspdf) return window.jspdf.jsPDF;
-    const script = document.createElement("script");
-    script.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js";
-    document.head.appendChild(script);
-    await new Promise((r) => { script.onload = r; });
-    return window.jspdf.jsPDF;
-  }
-
   const downloadPDF = async () => {
-    const JsPDF = await loadJsPDF();
-    const doc = new JsPDF({ unit: "mm", format: "a4" });
+    const { jsPDF } = await import("jspdf");
+    const doc = new jsPDF({ unit: "mm", format: "a4" });
 
     const PAGE_WIDTH = 210;
     const PAGE_HEIGHT = 297;
