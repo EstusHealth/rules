@@ -290,58 +290,493 @@ export default function DigitalCitizenshipBuilder() {
     a.click();
     URL.revokeObjectURL(url);
   };
-  // ── Export: JPEG ──
-  const downloadJPEG = async () => {
-    const el = previewRef.current;
-    if (!el) return;
-    // Use html2canvas from CDN
-    if (!window.html2canvas) {
-      const script = document.createElement("script");
-      script.src = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
-      document.head.appendChild(script);
-      await new Promise((r) => (script.onload = r));
+  // ── Canvas rendering helpers ──
+  function measureWrappedText(ctx, text, maxWidth, fontSize, fontFamily, lineHeight) {
+    ctx.font = `${fontSize}px "${fontFamily}"`;
+    const words = text.split(" ");
+    const lines = [];
+    let currentLine = "";
+
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      if (ctx.measureText(testLine).width > maxWidth && currentLine) {
+        lines.push(currentLine);
+        currentLine = word;
+      } else {
+        currentLine = testLine;
+      }
     }
-    const canvas = await window.html2canvas(el, {
-      scale: 2,
-      backgroundColor: COLORS.background,
-      useCORS: true,
+    if (currentLine) lines.push(currentLine);
+
+    return {
+      lines,
+      height: lines.length * (fontSize * lineHeight),
+    };
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  async function ensureFontsLoaded() {
+    await document.fonts.ready;
+    const required = ["Oswald", "Libre Baskerville", "Inter"];
+    for (const family of required) {
+      if (!document.fonts.check(`16px "${family}"`)) {
+        console.warn(`Font ${family} not available, falling back`);
+      }
+    }
+  }
+
+  async function renderRulesToCanvas({ name, type, plat, rulesList, langMode, logoDataUrl }) {
+    await ensureFontsLoaded();
+
+    const SCALE = 2;
+    const WIDTH = 1200;
+    const PADDING = 60;
+    const CONTENT_WIDTH = WIDTH - (PADDING * 2);
+
+    const C = {
+      background: "#EDE6DB",
+      foreground: "#302318",
+      primary: "#7A5438",
+      primaryFaded: "rgba(122, 84, 56, 0.1)",
+      card: "#FFFFFF",
+      border: "#C4AD96",
+      muted: "#6B5A4D",
+    };
+
+    // Measure pass to calculate total height
+    const mCanvas = document.createElement("canvas");
+    mCanvas.width = 1;
+    mCanvas.height = 1;
+    const mCtx = mCanvas.getContext("2d");
+
+    let totalHeight = PADDING;
+    totalHeight += logoDataUrl ? 88 + 16 : 0; // logo + gap
+    totalHeight += 52 + 28 + 32 + 24; // title, subtitle, type, divider
+
+    // Intro box
+    const introText = "These rules exist to keep our community safe, respectful, and enjoyable for everyone. Every rule includes an explanation of why it matters, because understanding the reason behind a rule makes it easier to follow and helps us all take ownership of our shared space.";
+    const introMeasure = measureWrappedText(mCtx, introText, CONTENT_WIDTH - 52, 14, "Libre Baskerville", 1.7);
+    totalHeight += introMeasure.height + 40 + 32;
+
+    for (const rule of rulesList) {
+      totalHeight += 40; // number + title
+      const desc = rule.description || rule.neuroAffirming || rule.standard || "";
+      if (desc) {
+        totalHeight += measureWrappedText(mCtx, desc, CONTENT_WIDTH - 64, 14, "Inter", 1.8).height + 8;
+      }
+      if (rule.consequence) {
+        totalHeight += 8;
+        totalHeight += measureWrappedText(mCtx, rule.consequence, CONTENT_WIDTH - 96, 13, "Inter", 1.6).height + 52;
+        totalHeight += 20;
+      }
+      totalHeight += 32; // divider gap
+    }
+
+    totalHeight += 160; // footer
+    totalHeight += PADDING;
+
+    // Create canvas
+    const canvas = document.createElement("canvas");
+    canvas.width = WIDTH * SCALE;
+    canvas.height = totalHeight * SCALE;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(SCALE, SCALE);
+
+    // Background
+    ctx.fillStyle = C.background;
+    ctx.fillRect(0, 0, WIDTH, totalHeight);
+
+    let y = PADDING;
+
+    function drawWrappedText(text, x, startY, maxWidth, fontSize, fontFamily, fontWeight, color, lineHeightMul) {
+      ctx.font = `${fontWeight || ""} ${fontSize}px "${fontFamily}"`.trim();
+      ctx.fillStyle = color;
+      const { lines } = measureWrappedText(ctx, text, maxWidth, fontSize, fontFamily, lineHeightMul);
+      const lh = fontSize * lineHeightMul;
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], x, startY + fontSize + (i * lh));
+      }
+      return startY + lines.length * lh;
+    }
+
+    // Header - Logo
+    if (logoDataUrl) {
+      const img = new Image();
+      img.src = logoDataUrl;
+      await new Promise((r) => { img.onload = r; img.onerror = r; });
+      const logoSize = 72;
+      ctx.drawImage(img, (WIDTH - logoSize) / 2, y, logoSize, logoSize);
+      y += logoSize + 16;
+    }
+
+    // Community name
+    ctx.font = '700 36px "Oswald"';
+    ctx.fillStyle = C.foreground;
+    ctx.textAlign = "center";
+    ctx.fillText(name.toUpperCase(), WIDTH / 2, y + 36);
+    y += 52;
+
+    // Subtitle
+    ctx.font = '600 16px "Oswald"';
+    ctx.fillStyle = C.primary;
+    ctx.fillText("COMMUNITY RULES & CODE OF CONDUCT", WIDTH / 2, y + 16);
+    y += 28;
+
+    // Type + platform
+    ctx.font = 'italic 14px "Libre Baskerville"';
+    ctx.fillStyle = C.muted;
+    ctx.fillText(type + (plat ? ` | ${plat}` : ""), WIDTH / 2, y + 14);
+    y += 32;
+
+    // Divider
+    ctx.strokeStyle = C.primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(PADDING, y);
+    ctx.lineTo(WIDTH - PADDING, y);
+    ctx.stroke();
+    y += 24;
+
+    ctx.textAlign = "left";
+
+    // Intro box
+    const introM = measureWrappedText(ctx, introText, CONTENT_WIDTH - 52, 14, "Libre Baskerville", 1.7);
+    const introBoxH = introM.height + 40;
+    ctx.fillStyle = C.card;
+    roundRect(ctx, PADDING, y, CONTENT_WIDTH, introBoxH, 10);
+    ctx.fill();
+    ctx.fillStyle = C.primary;
+    ctx.fillRect(PADDING, y, 4, introBoxH);
+    y = drawWrappedText(introText, PADDING + 28, y + 16, CONTENT_WIDTH - 52, 14, "Libre Baskerville", "italic", C.foreground, 1.7);
+    y += 32;
+
+    // Rules
+    for (let i = 0; i < rulesList.length; i++) {
+      const rule = rulesList[i];
+      const ruleNum = String(i + 1).padStart(2, "0");
+
+      // Rule number
+      ctx.font = '700 32px "Oswald"';
+      ctx.fillStyle = C.primary;
+      ctx.globalAlpha = 0.3;
+      ctx.fillText(ruleNum, PADDING, y + 32);
+      ctx.globalAlpha = 1;
+
+      // Rule title
+      ctx.font = '600 18px "Oswald"';
+      ctx.fillStyle = C.foreground;
+      ctx.fillText(rule.title.toUpperCase(), PADDING + 64, y + 22);
+      y += 40;
+
+      // Description
+      const desc = rule.description || rule.neuroAffirming || rule.standard || "";
+      if (desc) {
+        y = drawWrappedText(desc, PADDING + 64, y, CONTENT_WIDTH - 64, 14, "Inter", "400", C.foreground, 1.8);
+        y += 8;
+      }
+
+      // Consequence
+      if (rule.consequence) {
+        y += 8;
+        const consM = measureWrappedText(ctx, rule.consequence, CONTENT_WIDTH - 96, 13, "Inter", 1.6);
+        const consBoxH = consM.height + 52;
+        ctx.fillStyle = C.primaryFaded;
+        roundRect(ctx, PADDING + 64, y, CONTENT_WIDTH - 64, consBoxH, 8);
+        ctx.fill();
+        ctx.font = '600 12px "Oswald"';
+        ctx.fillStyle = C.primary;
+        ctx.fillText("WHAT HAPPENS IF THIS RULE IS BROKEN", PADDING + 80, y + 18);
+        y = drawWrappedText(rule.consequence, PADDING + 80, y + 28, CONTENT_WIDTH - 96, 13, "Inter", "400", C.muted, 1.6);
+        y += 20;
+      }
+
+      // Divider
+      if (i < rulesList.length - 1) {
+        y += 12;
+        ctx.strokeStyle = C.border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(PADDING, y);
+        ctx.lineTo(WIDTH - PADDING, y);
+        ctx.stroke();
+        y += 20;
+      }
+    }
+
+    // Footer
+    y += 32;
+    ctx.strokeStyle = C.primary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(PADDING, y);
+    ctx.lineTo(WIDTH - PADDING, y);
+    ctx.stroke();
+    y += 24;
+
+    ctx.textAlign = "center";
+
+    // E logo box
+    ctx.fillStyle = C.primary;
+    roundRect(ctx, (WIDTH - 36) / 2, y, 36, 36, 8);
+    ctx.fill();
+    ctx.font = '700 18px "Oswald"';
+    ctx.fillStyle = C.background;
+    ctx.fillText("E", WIDTH / 2, y + 26);
+    y += 48;
+
+    ctx.font = '600 14px "Oswald"';
+    ctx.fillStyle = C.foreground;
+    ctx.fillText("ESTUS HEALTH", WIDTH / 2, y);
+    y += 16;
+
+    ctx.font = 'italic 13px "Libre Baskerville"';
+    ctx.fillStyle = C.muted;
+    ctx.fillText("Rules designed with care. Communities built to last.", WIDTH / 2, y);
+    y += 18;
+
+    ctx.font = '400 11px "Inter"';
+    ctx.fillText("www.estushealth.com | Neuroaffirming Occupational Therapy", WIDTH / 2, y);
+    y += 16;
+
+    const modeLabel = langMode === "neuroAffirming" ? "Neuroaffirming" : "Standard";
+    ctx.font = '400 10px "Inter"';
+    ctx.globalAlpha = 0.6;
+    ctx.fillText(`Created with Estus Health Digital Citizenship Tools | Language mode: ${modeLabel}`, WIDTH / 2, y);
+    ctx.globalAlpha = 1;
+
+    return canvas;
+  }
+
+  // ── Export: JPEG (Canvas API) ──
+  const downloadJPEG = async () => {
+    const canvas = await renderRulesToCanvas({
+      name: communityName,
+      type: getDisplayType(),
+      plat: platform,
+      rulesList: rules,
+      langMode: languageMode,
+      logoDataUrl: logoPreview,
     });
     const link = document.createElement("a");
     link.download = `${(communityName || "community").replace(/\s+/g, "-").toLowerCase()}-rules.jpg`;
     link.href = canvas.toDataURL("image/jpeg", 0.95);
     link.click();
   };
-  // ── Export: PDF (via print) ──
-  const downloadPDF = () => {
-    const el = previewRef.current;
-    if (!el) return;
-    const printWindow = window.open("", "_blank");
-    printWindow.document.write(`
-      <html>
-      <head>
-        <title>${communityName || "Community"} Rules</title>
-        <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Libre+Baskerville:ital@0;1&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-        <style>
-          * { margin: 0; padding: 0; box-sizing: border-box; }
-          body {
-            font-family: 'Inter', sans-serif;
-            background: ${COLORS.background};
-            color: ${COLORS.foreground};
-            padding: 40px;
-          }
-          @media print {
-            body { padding: 20px; }
-            .rule-card { break-inside: avoid; }
-          }
-        </style>
-      </head>
-      <body>${el.innerHTML}</body>
-      </html>
-    `);
-    printWindow.document.close();
-    setTimeout(() => {
-      printWindow.print();
-    }, 500);
+  // ── Export: PDF (jsPDF) ──
+  async function loadJsPDF() {
+    if (window.jspdf) return window.jspdf.jsPDF;
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.2/jspdf.umd.min.js";
+    document.head.appendChild(script);
+    await new Promise((r) => { script.onload = r; });
+    return window.jspdf.jsPDF;
+  }
+
+  const downloadPDF = async () => {
+    const JsPDF = await loadJsPDF();
+    const doc = new JsPDF({ unit: "mm", format: "a4" });
+
+    const PAGE_WIDTH = 210;
+    const PAGE_HEIGHT = 297;
+    const MARGIN = 25;
+    const CONTENT_W = PAGE_WIDTH - (MARGIN * 2);
+
+    const C = {
+      foreground: [48, 35, 24],
+      primary: [122, 84, 56],
+      muted: [107, 90, 77],
+      primaryFaded: [245, 238, 230],
+      background: [237, 230, 219],
+    };
+
+    let y = MARGIN;
+
+    function checkPageBreak(neededHeight) {
+      if (y + neededHeight > PAGE_HEIGHT - MARGIN) {
+        doc.addPage();
+        y = MARGIN;
+        return true;
+      }
+      return false;
+    }
+
+    // Header
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(28);
+    doc.setTextColor(...C.foreground);
+    doc.text(communityName.toUpperCase(), PAGE_WIDTH / 2, y + 10, { align: "center" });
+    y += 18;
+
+    doc.setFontSize(12);
+    doc.setTextColor(...C.primary);
+    doc.text("COMMUNITY RULES & CODE OF CONDUCT", PAGE_WIDTH / 2, y, { align: "center" });
+    y += 8;
+
+    doc.setFont("times", "italic");
+    doc.setFontSize(11);
+    doc.setTextColor(...C.muted);
+    const typeLabel = getDisplayType() + (platform ? ` | ${platform}` : "");
+    doc.text(typeLabel, PAGE_WIDTH / 2, y, { align: "center" });
+    y += 8;
+
+    // Divider
+    doc.setDrawColor(...C.primary);
+    doc.setLineWidth(0.5);
+    doc.line(MARGIN, y, PAGE_WIDTH - MARGIN, y);
+    y += 10;
+
+    // Intro
+    const introText = "These rules exist to keep our community safe, respectful, and enjoyable for everyone. Every rule includes an explanation of why it matters, because understanding the reason behind a rule makes it easier to follow and helps us all take ownership of our shared space.";
+
+    doc.setFont("times", "italic");
+    doc.setFontSize(10);
+    doc.setTextColor(...C.foreground);
+
+    const introLines = doc.splitTextToSize(introText, CONTENT_W - 10);
+    const introH = introLines.length * 5 + 8;
+
+    doc.setFillColor(...C.primaryFaded);
+    doc.roundedRect(MARGIN, y - 2, CONTENT_W, introH, 2, 2, "F");
+    doc.setFillColor(...C.primary);
+    doc.rect(MARGIN, y - 2, 1.5, introH, "F");
+
+    y += 4;
+    for (const line of introLines) {
+      doc.text(line, MARGIN + 6, y);
+      y += 5;
+    }
+    y += 8;
+
+    // Rules
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const ruleNum = String(i + 1).padStart(2, "0");
+      const desc = rule.description || rule.neuroAffirming || rule.standard || "";
+
+      // Estimate height for page break check
+      doc.setFontSize(10);
+      const descLines = doc.splitTextToSize(desc, CONTENT_W - 20);
+      let ruleHeight = 16 + (descLines.length * 4.5);
+      if (rule.consequence) {
+        const consLines = doc.splitTextToSize(rule.consequence, CONTENT_W - 28);
+        ruleHeight += 16 + (consLines.length * 4);
+      }
+
+      if (y + ruleHeight > PAGE_HEIGHT - MARGIN && y > MARGIN + 40) {
+        doc.addPage();
+        y = MARGIN;
+      }
+
+      // Rule number (faded)
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(24);
+      doc.setTextColor(200, 185, 170);
+      doc.text(ruleNum, MARGIN, y + 8);
+
+      // Rule title
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.setTextColor(...C.foreground);
+      doc.text(rule.title.toUpperCase(), MARGIN + 18, y + 4);
+      y += 12;
+
+      // Description
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(...C.foreground);
+      for (const line of descLines) {
+        checkPageBreak(5);
+        doc.text(line, MARGIN + 18, y);
+        y += 4.5;
+      }
+      y += 4;
+
+      // Consequence
+      if (rule.consequence) {
+        const consLines = doc.splitTextToSize(rule.consequence, CONTENT_W - 28);
+        const consH = 10 + (consLines.length * 4);
+
+        checkPageBreak(consH + 4);
+
+        doc.setFillColor(...C.primaryFaded);
+        doc.roundedRect(MARGIN + 18, y - 2, CONTENT_W - 18, consH, 1.5, 1.5, "F");
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(8);
+        doc.setTextColor(...C.primary);
+        doc.text("WHAT HAPPENS IF THIS RULE IS BROKEN", MARGIN + 22, y + 4);
+        y += 8;
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(9);
+        doc.setTextColor(...C.muted);
+        for (const line of consLines) {
+          doc.text(line, MARGIN + 22, y);
+          y += 4;
+        }
+        y += 4;
+      }
+
+      // Divider
+      if (i < rules.length - 1) {
+        y += 4;
+        doc.setDrawColor(...C.muted);
+        doc.setLineWidth(0.2);
+        doc.line(MARGIN, y, PAGE_WIDTH - MARGIN, y);
+        y += 8;
+      }
+    }
+
+    // Footer
+    y += 12;
+    checkPageBreak(40);
+
+    doc.setDrawColor(...C.primary);
+    doc.setLineWidth(0.5);
+    doc.line(MARGIN, y, PAGE_WIDTH - MARGIN, y);
+    y += 12;
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(...C.foreground);
+    doc.text("ESTUS HEALTH", PAGE_WIDTH / 2, y, { align: "center" });
+    y += 5;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...C.muted);
+    doc.text("Digital Citizenship Training", PAGE_WIDTH / 2, y, { align: "center" });
+    y += 6;
+
+    doc.setFont("times", "italic");
+    doc.setFontSize(10);
+    doc.text("Rules designed with care. Communities built to last.", PAGE_WIDTH / 2, y, { align: "center" });
+    y += 6;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text("www.estushealth.com | Neuroaffirming Occupational Therapy", PAGE_WIDTH / 2, y, { align: "center" });
+    y += 5;
+
+    const modeLabel = languageMode === "neuroAffirming" ? "Neuroaffirming" : "Standard";
+    doc.setFontSize(7);
+    doc.setTextColor(180, 170, 160);
+    doc.text(`Created with Estus Health Digital Citizenship Tools | Language mode: ${modeLabel}`, PAGE_WIDTH / 2, y, { align: "center" });
+
+    doc.save(`${(communityName || "community").replace(/\s+/g, "-").toLowerCase()}-rules.pdf`);
   };
   // ── Styles ──
   const s = {
