@@ -1022,7 +1022,7 @@ export default function DigitalCitizenshipBuilder() {
     },
   };
   // ── SETUP STEP ──
-  const SetupStep = () => (
+  const setupStepJSX = (
     <div style={s.container}>
       <div style={s.heroSection}>
         <p style={s.eyebrow}>Digital Citizenship Tools</p>
@@ -1178,7 +1178,7 @@ export default function DigitalCitizenshipBuilder() {
     </div>
   );
   // ── BUILD STEP ──
-  const BuildStep = () => (
+  const buildStepJSX = (
     <div style={s.container}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32, flexWrap: "wrap", gap: 16 }}>
         <div>
@@ -1420,7 +1420,7 @@ export default function DigitalCitizenshipBuilder() {
     </div>
   );
   // ── PREVIEW / EXPORT STEP ──
-  const PreviewStep = () => (
+  const previewStepJSX = (
     <div style={s.container}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32, flexWrap: "wrap", gap: 16 }}>
         <div>
@@ -1664,9 +1664,9 @@ export default function DigitalCitizenshipBuilder() {
         </nav>
       </header>
       {/* Steps */}
-      {step === "setup" && <SetupStep />}
-      {step === "build" && <BuildStep />}
-      {step === "preview" && <PreviewStep />}
+      {step === "setup" && setupStepJSX}
+      {step === "build" && buildStepJSX}
+      {step === "preview" && previewStepJSX}
     </div>
   );
 }
